@@ -28,17 +28,52 @@ Filament names and the printer's address are read from OrcaSlicer. In the calibr
 
 **Push length**, once per tool and filament, about 2 minutes per round. The tool is heated in its dock, picked up and put on the roller as in a print. It then pushes 1 mm at a time until the pressure stops rising. The length is the last step before that. No camera stream may be open meanwhile: it slows the sensor.
 
+## Connect the printer
+
+Needed for the calibration window.
+
+1. Enable LAN Mode on the U1: [Snapmaker's guide](https://wiki.snapmaker.com/en/snapmaker_orca/qsg), sections 2.2.2 and 2.2.3, first step only. The binding steps after it are for Snapmaker Orca.
+2. Find the printer's IP address: [Snapmaker's guide](https://wiki.snapmaker.com/en/snapmaker_orca/unstable_connection), Scenario 2, step 3. The same page helps with connection problems.
+3. In OrcaSlicer, select your Snapmaker U1, click the connection button next to Printer, enter the address in **Hostname, IP or URL** and press OK. Leave Host Type on Octo/Klipper. OrcaSlicer saves this as a copy of the printer: keep that copy selected.
+
+![Connection button and address field](docs/images/1-connection.png)
+
 ## Install
 
-1. `./build.sh`, or take `rollerprimer.whl` from a release. Keep that file name: OrcaSlicer names the plugin after its file, so a version number in it would install a second plugin, and saved process settings would still point to the old one.
-2. OrcaSlicer (tested in 2.5.4): main menu, Plugins, the arrow next to Install plugin, Install local plugin, press the button, choose `rollerprimer.whl`.
-3. For the calibration, set the printer's address in OrcaSlicer (connection button next to Printer).
-4. Tick Activate in the Plugins window. Answer Yes to its one question: network access to the printer, and a thread for the printer jobs. No leaves the plugin off.
-5. In the process settings, turn the prime tower off (Multimaterial) and add RollerPrimer (Others, Slicing Pipeline Plugin).
+1. Get `rollerprimer.whl`: run `./build.sh`, or take it from a release. Keep that file name: OrcaSlicer names the plugin after its file, so a version number in it would install a second plugin, and saved process settings would still point to the old one.
+2. Install and activate it: [OrcaSlicer's guide to local plugins](https://www.orcaslicer.com/wiki/plugins/plugins_local). In OrcaSlicer 2.5.4 two names differ from that guide: Plugins is in the menu next to File, and the button is called Install plugin. After choosing Install local plugin, press the button.
 
-Another printer address later: switch RollerPrimer off and on in the Plugins window, so that OrcaSlicer can ask about it.
+   ![Plugins in the menu next to File](docs/images/2-plugins-menu.png)
 
-Update: install the new `rollerprimer.whl` the same way, choose Overwrite, tick Activate and answer Yes again. Roller positions and push lengths are kept.
+   ![Install local plugin](docs/images/3-install-local.png)
+
+3. Answer Yes to its one question: network access to the printer, and a thread for the printer jobs. No leaves the plugin off. If your printer's address is not in the question, do "Connect the printer" first, then switch RollerPrimer off and on.
+
+   ![Permission question](docs/images/4-permission.png)
+
+4. In the process settings, open Multimaterial and turn the prime tower off.
+
+   ![Prime tower off](docs/images/5-prime-tower-off.png)
+
+5. Set the switch next to Process to **Advanced settings**: Simple settings hides the plugin field. Open Others, scroll to Slicing Pipeline Plugin, click Add plugin and choose RollerPrimer. Save the process preset to keep both changes.
+
+   ![Add RollerPrimer in Advanced settings](docs/images/6-add-rollerprimer.png)
+
+6. In the Plugins window, open the rollerprimer row and press the triangle next to RollerPrimer calibration.
+
+   ![Run the calibration](docs/images/7-run-calibration.png)
+
+   Under Printer it should say **Ready**.
+
+   ![Calibration window, connected](docs/images/8-calibration-ready.png)
+
+If the printer's address changes: enter the new one, then switch RollerPrimer off and on in the Plugins window, so that OrcaSlicer can ask about it.
+
+Update: install the new `rollerprimer.whl` the same way, choose Overwrite, then activate it and answer Yes again. Roller positions and push lengths are kept.
+
+Plugin status and errors: [OrcaSlicer's guide to managing plugins](https://www.orcaslicer.com/wiki/plugins/plugins_management).
+
+Pictures: OrcaSlicer 2.5.4 on Linux with RollerPrimer 0.3.2, an example address and a simulated printer.
 
 ## Limits
 
