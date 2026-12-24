@@ -9,6 +9,7 @@ const I=p=>`<svg class="i" viewBox="0 0 18 18" aria-hidden="true">${p}</svg>`, I
  job:I('<path d="M3 1.500h8l4 4v11H3z"/><path class="a" d="M6 9h6M6 12h6"/>'),
  cal:I('<path d="M2.500 2.500v13h13"/><path class="a" d="M5 12c3 0 3-7 5-7s2 3 5 3"/>'),
  scan:I('<path d="M2 15.500h14"/><path class="a" d="M2 12c4 0 5-8.500 7-8.500S12 12 16 12"/>'),
+ fil:I('<ellipse cx="6" cy="9" rx="3" ry="6.5"/><path d="M6 2.500h6M6 15.500h6"/><path d="M12 2.500c1.700 0 3 2.900 3 6.500s-1.300 6.500-3 6.500"/><path class="a" d="M9 9h8M14 6l3 3-3 3"/>'),
  score:I('<circle cx="9" cy="9.500" r="6.500"/><path class="a" d="M9 6v3.500l2.500 1.500"/>'),
  save:I('<path d="M2.500 2.500h10l3 3v10h-13z"/><path d="M5.500 2.500v3.500h6V2.500M5.500 15.500v-5h7v5"/>'),
  del:I('<path d="M3 4.500h12M7 4.500v-2h4v2M4.500 4.500l.7 11h7.600l.7-11M7.500 7.500v5M10.500 7.500v5"/>'),

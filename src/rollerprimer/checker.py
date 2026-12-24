@@ -14,11 +14,12 @@ Rules (print section = from the first "; Change Tool" to PRINT_END):
   E_ABSOLUTE       an E move in the print section while extrusion is absolute (M82); the model reads E as relative
   E_BALANCE        an extruding move on the bed while the filament is not back at a full nozzle: the sum of
                    retracts and unretracts since the last full nozzle is not 0 (+-0.02 mm), reported once per
-                   state. Positive E without XY in the station area refills first, the excess is purged; a real
-                   stock purge (first use of a tool) leaves the nozzle full
+                   state. Positive E without XY in the station area refills first, the excess is purged. The printer's
+                   own purge at a tool's first use is not trusted: it can be skipped (real print, 24 Dec 2026), so the
+                   tool counts as 10 mm retracted until the block's own purge (D-57)
   BLOCK            a roller block that is missing, misplaced or different from the template, or a push or refill the
-                   model does not place on the roller
-  DIFF             any other difference from the slicer's file
+                   model does not place on the roller; or a pick-up without the fan lines right before it (D-60)
+  DIFF             any other difference from the slicer's file. Marks are not trusted: the lines that may differ are worked out again
 The motion model comes from the printer's own macros and firmware source. Stock macro moves are trusted.
 """
 import math
@@ -26,16 +27,13 @@ import re
 
 from . import block, motion as U
 
-MARK_ID = r"D-\d{2}"
-OPEN = re.compile(rf"^; >>> ((?:{MARK_ID}\s+)+)(\S+)\s*$")
+OPEN = re.compile(r"^; >>> (?:D-\d{2}\s+)+(\S+)\s*$")
 CLOSE = re.compile(r"^; <<< (\S+)\s*$")
-CHANGED = re.compile(rf"^(.*?)\s*; ((?:{MARK_ID}\s*)+) was: (.*)$")
-REMOVED = re.compile(rf"^; ((?:{MARK_ID}\s*)+) removed: (.*)$")
 
 
 NO_MOTION = {
     "M104", "M109", "M106", "M107", "M140", "M190", "M141", "M400", "M204", "M73", "M220", "M221",
-    "G4", "G21", "G92", "SET_VELOCITY_LIMIT", "SET_PRESSURE_ADVANCE", "EXCLUDE_OBJECT_START",
+    "G4", "G21", "G92", "SET_VELOCITY_LIMIT", "SET_PRESSURE_ADVANCE", "SET_FAN_SPEED", "EXCLUDE_OBJECT_START",
     "EXCLUDE_OBJECT_END", "EXCLUDE_OBJECT_DEFINE", "SET_PRINT_STATS_INFO",
     "DEFECT_DETECTION_DETECT",   # extras/defect_detection.py: camera request only
     "TIMELAPSE_TAKE_FRAME",      # extras/timelapse.py: no move calls
@@ -160,7 +158,7 @@ class Sim:
                 self.purged.add(idx)
                 if self.tool != idx:
                     self.macro(f"T{idx}", {}, i)
-            self.set_retract(0.0)                             # a real stock purge leaves the nozzle full
+            self.set_retract(-float(block.PURGE_KEPT) if cmd == block.PURGE else -10.0)
             saved = (self.absolute, self.rel_by_macro)
             self.stock_wipe(i)
             self.macro("MOVE_TO_XY_IDLE_POSITION_EXTRUDER", {}, i)
@@ -295,30 +293,57 @@ class Sim:
         return self
 
 
-def undo_marks(lines):
-    """The slicer's file, rebuilt from the marks. Returns (lines, problems)."""
-    out, bad, name = [], [], None
-    for k, l in enumerate(lines, 1):
+def without_blocks(lines):
+    """The file without the plugin's blocks. Returns (lines, {index of its first line: name of the block}, problems)."""
+    out, opened, bad, name = [], {}, [], None
+    for k, l in enumerate(lines):
         if name is not None:
             m = CLOSE.match(l)
             if m:
-                if m.group(1) != name:
-                    bad.append(f"DIFF line {k}: block {name} closed as {m.group(1)}")
+                if m[1] != name:
+                    bad.append(f"DIFF line {k + 1}: block {name} closed as {m[1]}")
                 name = None
+            elif name == block.STAMP and not l.startswith(";"):
+                bad.append(f"BLOCK line {k + 1}: a command in the header block")
             continue
         m = OPEN.match(l)
         if m:
-            name = m.group(2)
-            continue
-        m = REMOVED.match(l)
-        if m:
-            out.append(m.group(2))
-            continue
-        m = CHANGED.match(l)
-        out.append(m.group(3) if m else l)
+            name = opened[k] = m[1]
+        else:
+            out.append(l)
     if name is not None:
         bad.append(f"DIFF block {name} never closed")
-    return out, bad
+    return out, opened, bad
+
+
+def expected(ref, p, new_figures):
+    """The slicer's lines as they must be in the finished file: only these few may differ, a mark alone proves nothing.
+    Worked out here once more, not taken from generate.py."""
+    out, ch = list(ref), block.changes(ref)
+    if p["skip_startup"]:
+        for i, l in enumerate(ref):
+            if ch and (i < ch[0]["header"] or l.startswith("TIMELAPSE_")):
+                out[i] = block.startup(l)
+    for i, l in new_figures.items():
+        if ref[i].startswith(("M73 ", "; ")) and l.startswith(ref[i].split(" ", 1)[0] + " "):
+            out[i] = l
+    for c in ch:
+        if c["end"] is None:
+            continue
+        w, new = block.waits(ref, c), block.at_part(p)
+        if w is not None:
+            out[w] = f"; D-56 removed: {ref[w]}"
+        at = next((i for i in range(c["end"] + 1, c["stop"]) if block.UNRETRACT.match(ref[i])), None)
+        if at is None:
+            continue
+        if not c["first_use"]:
+            out[at] = f"{new} ; D-48 D-63 was: {ref[at]}" if new else f"; D-48 removed: {ref[at]}"
+        elif new:
+            out[at] = ref[at] if new == ref[at] else f"{new} ; D-63 was: {ref[at]}"
+            down = block.travel_retract(ref, c)
+            if down is not None:
+                out[down] = f"; D-63 removed: {ref[down]}"
+    return out
 
 
 def verify(lines, ref, p, blocks, new_figures, park=None):
@@ -329,34 +354,43 @@ def verify(lines, ref, p, blocks, new_figures, park=None):
     bad = [f"{rule} line {ln}: {msg[:120]}" for level, rule, ln, msg in sim.issues if level == "FAIL"]
     if sim.print_start is None:
         bad.append("no tool change found")
-    back, diff = undo_marks(lines)
+    rest, opened, diff = without_blocks(lines)
     bad += diff
-    if len(back) != len(ref):
-        bad.append(f"DIFF {len(back)} lines instead of {len(ref)} once the marks are undone")
+    if len(rest) != len(ref):
+        bad.append(f"DIFF {len(rest)} lines instead of {len(ref)} without the blocks")
     else:
-        for i, (a, b) in enumerate(zip(back, ref)):
-            if a != b and new_figures.get(i) != a:
-                bad.append(f"DIFF slicer line {i + 1}: '{b[:50]}' became '{a[:50]}'")
+        for i, (a, b) in enumerate(zip(rest, expected(ref, p, new_figures))):
+            if a != b:
+                bad.append(f"DIFF slicer line {i + 1}: '{ref[i][:50]}' became '{a[:50]}'")
     # every tool change has its block, right after the tool-change code, on the right spot
     want = {b["n"]: b for b in blocks}
     found = block.changes(lines)
     if len(found) != len(blocks):
         bad.append(f"BLOCK {len(blocks)} blocks for {len(found)} tool changes")
-    opened = {i for i, l in enumerate(lines) if re.match(r"^; >>> .* ROLLER_\d+$", l)}
+    stamps = [i for i, name in opened.items() if name == block.STAMP]
+    opened = set(opened) - set(stamps[:1])
     for c in found:
         b = want.get(c["n"])
         if b is None or c["end"] is None:
             bad.append(f"BLOCK tool change {c['n']} has no block")
             continue
-        a, exp = c["end"] + 1, block.template(b["n"], p, b["pos"], b["mm"], b["refill"], b["custom"])
+        fan = block.before_pickup(b["n"], b["tool"])
+        if lines[c["t"] - len(fan):c["t"]] != fan:
+            bad.append(f"BLOCK {b['n']}: the part fan is not switched on right before the pick-up")
+        else:
+            opened.discard(c["t"] - len(fan))
+        a, exp = c["end"] + 1, block.template(b["n"], p, b["pos"], b["mm"], b["refill"], b["custom"], b["wait"], b["purge"])
         if lines[a:a + len(exp)] != exp:
             bad.append(f"BLOCK {b['n']} is not the expected one")
             continue
         opened.discard(a)
-        on_roller = {f"G1 E{b['mm']:g} F{p['push_f']:g}"} | ({f"G1 E{b['refill']} F{p['refill_f']:g}"} if b["refill"] else set())
+        on_roller = {f"G1 E{b['mm']:g} F{p['push_f']:g}", f"G1 E{b['refill']} F{p['refill_f']:g}", *block.retract(p)}
         at_roller = [i for i in range(a, a + len(exp)) if lines[i] in on_roller and near(sim.e_pos.get(i + 1), U.roller_point(b["tool"], b["pos"]))]
-        if len(at_roller) != (2 if b["refill"] else 1):
-            bad.append(f"BLOCK {b['n']}: the refill and the push are not both on the roller")
+        if len(at_roller) != 2 + len(block.retract(p)):
+            bad.append(f"BLOCK {b['n']}: the refill, the push and the retract are not all on the roller")
+        first = next((l for l in lines[a + len(exp):c["stop"]] if l.startswith("G1 E")), "")
+        if block.at_part(p) and first.split(" ;")[0] != block.at_part(p):
+            bad.append(f"BLOCK {b['n']}: the retract is not put back at the part (D-63)")
         for i in range(a, a + len(exp)):
             if lines[i].startswith("G1 E") and i not in at_roller and not near(sim.e_pos.get(i + 1), U.discard_point(b["tool"])):
                 bad.append(f"BLOCK {b['n']}: '{lines[i]}' is not at the purge point")

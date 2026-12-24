@@ -16,9 +16,9 @@ NO_ADDRESS = "Set the printer's address in OrcaSlicer first: the connection butt
 
 
 class App:
-    def __init__(self, folder, filaments=list, address=str, process=dict, allowed=lambda name: True):
-        """The last four are functions that ask the slicer: filament names by tool, printer address, process settings, and
-        whether the slicer lets us reach a host. Trying without that brings up one question per web address."""
+    def __init__(self, folder, filaments=list, address=str, process=dict, allowed=lambda name: True, temps=list):
+        """The last five are functions that ask the slicer: filament names by tool, printer address, process settings,
+        whether the slicer lets us reach a host, and print temperatures by tool. Trying without that brings up one question per web address."""
         self.host, self.values = "", {}
         try:
             self.store = Store(folder, lambda: self.values)
@@ -26,8 +26,8 @@ class App:
             path = os.path.join(folder, "rollerprimer.json")
             os.replace(path, path + time.strftime(".damaged-%Y%m%d-%H%M%S"))
             self.store = Store(folder, lambda: self.values)
-        self.filaments, self.address, self.process, self.allowed = filaments, address, process, allowed
-        self.names = []
+        self.filaments, self.address, self.process, self.allowed, self.temps = filaments, address, process, allowed, temps
+        self.names, self.degrees = [], []
         self.bench = bench.Bench(self.store, self.client)
         self.printer = dict(ok=False, text=NO_ADDRESS, tools=[], when=0)
         self.refreshing = False
@@ -43,12 +43,14 @@ class App:
     def read(self):
         """Asks the slicer. Only from its window thread, so never from a job."""
         old = self.host
-        for name, fn, kind in (("names", self.filaments, list), ("host", self.address, str), ("values", self.process, dict)):
+        for name, fn, kind in (("names", self.filaments, list), ("host", self.address, str), ("values", self.process, dict), ("degrees", self.temps, list)):
             try:
                 setattr(self, name, kind(fn() or kind()))
             except Exception:                           # the slicer is busy or closing: keep the last answer
                 pass
         self.names = [filament_name(n) for n in self.names]
+        s = params.BY_KEY["cal_temps"]
+        self.store.temps = {n: t for n, t in zip(self.names, self.degrees) if n and isinstance(t, (int, float)) and s["lo"] <= t <= s["hi"]}
         try:
             self.host = clean_host(self.host)[7:] if self.host.strip() else ""
         except ValueError:
@@ -116,6 +118,7 @@ class App:
         d, s = self.store.d, self.bench.state
         p = self.store.params()
         return dict(type="state", host=self.host, printer=self.printer, values=p, filaments=self.names[:4],
+                    own=[{k: q[k] for k in params.FILAMENT_KEYS} for q in (self.store.params(filament=n) for n in (self.names + [""] * 4)[:4])],
                     process=params.describe(params.changed(p, params.BLOCK_KEYS)),
                     tools=[dict(tool=t, pos=self.store.position(t), info=d["tools"].get(str(t))) for t in range(4)],
                     lengths=[dict(tool=int(k[1]), filament=k[3:], **v, stale=self.stale(k, v, p)) for k, v in sorted(d["lengths"].items())],
@@ -170,14 +173,18 @@ class App:
         bad = [t for t in points if t not in r["proposed"]]
         if bad:
             raise ValueError("only temperatures that were measured can be stored")
-        self.store.set_length(r["tool"], r["filament"], {t: float(v) for t, v in points.items()}, r["push_f"], "calibration", r.get("pos"))
+        self.store.set_length(r["tool"], r["filament"], {t: float(v) for t, v in points.items()}, r["push_f"], "calibration", r.get("pos"), id)
         return "Stored"
 
     def do_forget_length(self, tool, filament):
         self.store.d["lengths"].pop(f"T{int(tool)}|{filament}", None)
         self.store.save()
 
-    def do_save_settings(self, values):
+    def do_save_settings(self, values, filament=""):
+        """With a filament: its own settings go to its name, the others to all."""
+        if filament:
+            self.store.save_filament(filament, values)
+            values = {k: v for k, v in dict(values).items() if k not in params.FILAMENT_KEYS}
         self.store.save_bench(values)
         return "Saved"
 

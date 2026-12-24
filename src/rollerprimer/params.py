@@ -13,7 +13,7 @@ def P(key, group, label, default, lo=None, hi=None, unit="", step=1, kind="numbe
 
 
 GROUPS = [("before", "Before push"), ("push", "Push"), ("after", "After push"), ("job", "General"),
-          ("cal", "Push length"), ("score", "Settings test"), ("scan", "Roller scan")]
+          ("fil", "Filament"), ("cal", "Push length"), ("score", "Settings test"), ("scan", "Roller scan")]
 
 SPEC = [
     P("wipes_before", "before", "Wipes before", 0, 0, 4,
@@ -30,36 +30,40 @@ SPEC = [
       help="On the roller."),
     P("pause_wipe_s", "after", "Pause before wiping", 0.0, 0, 10, "s", 0.1,
       help="Off the roller."),
-    P("wipe_retract_mm", "after", "Retract while wiping", 0.0, 0, 3, "mm", 0.1, needs=("wipes_after_push", ">0"),
-      help="Put back just before leaving."),
-    P("wipe_retract_f", "after", "Retract speed", 3600, 300, 3600, "mm/min", 60, needs=("wipe_retract_mm", ">0")),
+    P("retract_mm", "after", "Retract after push", 1.2, 0, 3, "mm", 0.1,
+      help="Until the nozzle is at the part."),
     P("wipes_after_push", "after", "Wipes after", 1, 0, 4),
     P("pause_exit_s", "after", "Pause after wiping", 0.0, 0, 10, "s", 0.1, needs=("wipes_after_push", ">0")),
     P("station_f", "job", "Move speed", 5000, 600, 6000, "mm/min", 100,
       help="At the roller."),
     P("skip_startup", "job", "Skip mesh, flow, timelapse", True, kind="bool",
       help="Skips the bed mesh, the flow calibration and the timelapse."),
-    P("cal_temps", "cal", "Temperatures", [220], 180, 300, "°C", kind="list",
-      help="The print temperature."),
-    P("cal_rounds", "cal", "Rounds", 1, 1, 5,
-      help="Per temperature."),
-    P("cal_step_mm", "cal", "Step", 1.0, 0.5, 2, "mm", 0.5,
+    P("cal_temps", "fil", "Temperatures", [220], 180, 300, "°C", kind="list",
+      help="The print temperature. Taken from the filament preset until you change it."),
+    P("cal_prep_mm", "fil", "Purge", 10, 5, 40, "mm", 1,
+      help="Fills the nozzle once, before the first push."),
+    P("cal_end_mm", "fil", "Final purge", 5, 2, 40, "mm", 1,
+      help="After the push, then cooled and wiped the same way."),
+    P("cal_wipe_drop", "fil", "Cool before wiping", 20, 0, 80, "°C", 5,
+      help="After the purge the nozzle cools by this much, with the part fan on, and is then wiped. Too hot leaves a strand."),
+    P("cal_rounds", "cal", "Rounds", 3, 1, 5,
+      help="Per temperature. The middle length counts."),
+    P("cal_step_mm", "cal", "Step", 0.5, 0.5, 2, "mm", 0.5,
       help="The pressure is read during each step."),
     P("cal_grow_pct", "cal", "Minimum gain per step", 10, 3, 30, "%",
-      help="Full pressure is reached when a step adds less than this."),
-    P("cal_push_mm", "cal", "Maximum push", 8.0, 3, 12, "mm", 0.5),
-    P("cal_cap_hz", "cal", "Sensor limit", 30000, 5000, 40000, "Hz", 1000,
-      help="The calibration stops beyond it."),
+      help="Full pressure is reached when two steps in a row stay below this gain over the strongest one."),
+    P("cal_push_mm", "cal", "Maximum push", 10.0, 3, 12, "mm", 0.5),
+    P("cal_drop_pct", "cal", "Stop on pressure drop", 30, 15, 80, "%", 5,
+      help="A step this much weaker than the strongest one: the motor may have skipped."),
     P("margin_mm", "cal", "Margin", 0.0, 0, 2, "mm", 0.1,
       help="Added to the measured length."),
     P("cal_dock_temp", "cal", "Dock temperature", 70, 0, 200, "°C", 5,
       help="Also used by the settings test."),
     P("cal_dock_s", "cal", "Dock time", 90, 5, 900, "s", 5,
-      help="Between rounds. Also used by the settings test."),
+      help="Before each push. Also used by the settings test."),
     P("score_rounds", "score", "Rounds", 3, 1, 10),
     P("score_travel_s", "score", "Travel time", 2.0, 2, 10, "s", 0.5,
       help="A pause that stands in for the travel."),
-    P("score_retract_mm", "score", "Travel retract", 1.2, 0, 3, "mm", 0.1),
     P("cal_cool_temp", "score", "Wipe temperature", 170, 120, 220, "°C", 5,
       help="Before docking."),
     P("cal_first_mm", "score", "First purge", 20, 5, 60, "mm", 5),
@@ -87,6 +91,7 @@ DEFAULTS = {s["key"]: s["default"] for s in SPEC}
 PROCESS_GROUPS = ("before", "push", "after", "job")
 BLOCK_KEYS = [s["key"] for s in SPEC if s["group"] in PROCESS_GROUPS]
 BENCH_KEYS = [k for k in BY_KEY if k not in BLOCK_KEYS]
+FILAMENT_KEYS = [s["key"] for s in SPEC if s["group"] == "fil"]      # kept per filament name
 
 
 def changed(p, keys=None):
@@ -133,8 +138,6 @@ def check(p):
         return err, warn
     if p["wipes_after_push"] == 0:
         warn.append(("wipes_after_push", "pushed filament can end up on the part"))
-        if p["wipe_retract_mm"] > 0:
-            err.append(("wipe_retract_mm", "needs at least one wipe after the push"))
         if p["pause_exit_s"] > 0:
             err.append(("pause_exit_s", "same moment as the pause before wiping when there is no wipe: use that one"))
     lo = min(p["cal_temps"])
@@ -142,6 +145,8 @@ def check(p):
         err.append(("cal_cool_temp", f"must be below the lowest test temperature ({lo:g} °C)"))
     if p["cal_dock_temp"] >= p["cal_cool_temp"]:
         err.append(("cal_dock_temp", f"must be below the wipe temperature ({p['cal_cool_temp']:g} °C)"))
+    if lo - p["cal_wipe_drop"] <= p["cal_dock_temp"]:
+        err.append(("cal_wipe_drop", f"the wipe must stay above the dock temperature ({p['cal_dock_temp']:g} °C)"))
     if p["cal_push_mm"] < 3 * p["cal_step_mm"]:
         err.append(("cal_push_mm", f"must be at least 3 steps ({3 * p['cal_step_mm']:g} mm), or no maximum can be seen"))
     if p["cal_reset_tol"] < p["cal_ref_tol"]:
@@ -155,5 +160,5 @@ def seconds(p, push_mm):
     """Time one block adds to the print. The refill only moves, so it adds nothing. One stock wipe about 3.0 s and
     1.0 s of station moves: from two prints of the same slice, 16 blocks with 2 wipes and a 2 mm push = +117 s."""
     wipes = p["wipes_before"] + p["wipes_after_push"]
-    r = 2 * p["wipe_retract_mm"] / p["wipe_retract_f"] * 60
+    r = p["retract_mm"] / 1800 * 60
     return 1.0 + 3.0 * wipes + push_mm / p["push_f"] * 60 + p["hold_s"] + p["pause_wipe_s"] + p["pause_exit_s"] + r

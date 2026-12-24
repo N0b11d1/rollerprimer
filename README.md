@@ -4,7 +4,13 @@ An OrcaSlicer plugin for the Snapmaker U1. After each tool change it primes the 
 
 **State: in development.** The numbers are still being tuned, and the result is not yet as good as a prime tower.
 
-Tested on one real U1: the roller scan. Push calibration and the settings test have so far run only on a simulated printer.
+Tested on one real U1, 24 Dec 2026:
+
+- **Roller scan:** run from the calibration window.
+- **Push calibration:** the plugin's code has run on the printer, started from a script. From the calibration window it has only run on a simulated printer, like the settings test.
+- **Prints:** a four-colour penguin, 10 layers and 16 tool changes, printed to the end with versions 0.3.6 and 0.3.8. Better than without a tower. With 0.3.6 the beak tip was messy and a strand crossed the part; 0.3.8 adds a retract, and left a loose piece of filament and small curls at the beak. For 0.3.8 the plugin's code was run on the OrcaSlicer file from a script. Version 0.3.9 primes the same way; only its check of the finished file is stricter.
+
+Not tested: Windows, and Snapmaker's own Orca.
 
 ## What it does
 
@@ -13,10 +19,14 @@ It works like the prime tower: switch it on in the process settings, slice, and 
 | Part | Where in OrcaSlicer | What |
 |---|---|---|
 | RollerPrimer | Process, Others, Slicing Pipeline Plugin | Adds the roller blocks when you slice, updates time and filament, and checks the finished file. If the check fails, slicing stops |
-| Priming settings | Process, Others, Plugin Configuration, Configure | Wipes, push, pauses. Saved with the process preset |
+| Priming settings | Process, Others, Plugin Configuration, Configure | Wipes, push, retract, pauses. Saved with the process preset |
 | RollerPrimer calibration | Plugins window, Run, or the Speed Dial | One window: finds the middle of the roller for each tool, measures the push length per tool and filament, and tests the current settings |
 
 Filament names and the printer's address are read from OrcaSlicer. In the calibration window nothing moves until you confirm that the bed is empty, the nozzle and roller are clean, and you are next to the printer.
+
+## The roller block
+
+Right before each tool change: part fan to full speed, so that it runs while the tool is picked up (T0: from just after). After it: to the purge point, wait there for the temperature, onto the roller, the slicer's 10 mm refill and the push, a 1.2 mm retract, one wipe, and straight to the part, where the 1.2 mm is put back. The first time a print uses a tool, the block purges 20 mm first (about 12 s), because the filament may still be retracted from an earlier job. The start tool is filled by the printer's own start code. After the block the slicer sets its own fan speed again.
 
 ## Calibration window
 
@@ -26,7 +36,9 @@ Filament names and the printer's address are read from OrcaSlicer. In the calibr
 2. **Move there** puts the nozzle on the roller at the value in the field, so you can look. Not in the middle, or no result from the scan: type another value and press it again. The tool docks first, then goes to the new position.
 3. **Accept** stores the position the nozzle is at and parks the tool.
 
-**Push length**, once per tool and filament, about 2 minutes per round. The tool is heated in its dock, picked up and put on the roller as in a print. It then pushes 1 mm at a time until the pressure stops rising. The length is the last step before that. No camera stream may be open meanwhile: it slows the sensor.
+**Push length**, once per tool and filament, about 7 minutes: three rounds. It starts with a purge of 10 mm at the purge point: the part fan runs, the nozzle cools by 20 °C and is wiped once, so the nozzle is full and clean. Then the tool is heated in its dock, picked up and put on the roller as in a print. It then pushes 0.5 mm at a time, 10 mm at most, until two steps in a row are not stronger than the best one before. The length is that best step, and the middle one of the three rounds counts. Rounds that differ by more than 1 mm give no length. A sudden drop in pressure stops it: the motor may have skipped. At the end it purges 5 mm, wipes the same way and docks. The table shows the new lengths of all four tools; **Accept** stores them. No camera stream may be open meanwhile: it slows the sensor.
+
+Temperature, purge and cooling belong to the filament and are kept under its name. The temperature comes from the filament preset until you change it: a filament printed at 240 °C is wiped at 220 °C.
 
 ## Connect the printer
 
@@ -73,7 +85,7 @@ Update: install the new `rollerprimer.whl` the same way, choose Overwrite, then 
 
 Plugin status and errors: [OrcaSlicer's guide to managing plugins](https://www.orcaslicer.com/wiki/plugins/plugins_management).
 
-Pictures: OrcaSlicer 2.5.4 on Linux with RollerPrimer 0.3.2, an example address and a simulated printer.
+Pictures: OrcaSlicer 2.5.4 on Linux with RollerPrimer 0.3.2 (the calibration window has changed a little since), an example address and a simulated printer.
 
 ## Limits
 

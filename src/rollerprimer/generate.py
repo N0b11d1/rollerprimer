@@ -5,23 +5,11 @@ from . import block, checker, figures, params
 from .store import filament_name
 from .version import VERSION
 
-STARTUP_CHANGE = {"SET_PRINT_AUTO_BED_LEVELING ENABLE=1": "SET_PRINT_AUTO_BED_LEVELING ENABLE=0",
-                  "SET_TIME_LAPSE_CAMERA ENABLE=1": "SET_TIME_LAPSE_CAMERA ENABLE=0"}
-STARTUP_REMOVE = ("TIMELAPSE_START", "TIMELAPSE_TAKE_FRAME", "TIMELAPSE_STOP")
-STARTUP_REMOVE_PREFIX = ("SM_PRINT_FLOW_CALIBRATE ", "BED_MESH_CALIBRATE ")
-STAMP = "ROLLERPRIMER"
+STAMP = block.STAMP
 
 
 class Refused(Exception):
     """The file is left as the slicer wrote it; the message is for the user."""
-
-
-def startup(line):
-    if line in STARTUP_CHANGE:
-        return f"{STARTUP_CHANGE[line]} ; D-25 was: {line}"
-    if line in STARTUP_REMOVE or line.startswith(STARTUP_REMOVE_PREFIX):
-        return f"; D-25 removed: {line}"
-    return line
 
 
 def filaments(lines):
@@ -58,23 +46,35 @@ def build(lines, store, process=None):
         return list(lines), dict(blocks=[], notes=["one tool only: nothing to prime"], figures=None)
     names = filaments(lines)
     custom = any(p[k] != params.DEFAULTS[k] for k in params.BLOCK_KEYS if k not in ("skip_startup", "uncalibrated"))
-    insert, moved, blocks, notes = {}, set(), [], [m for _, m in warn]
+    insert, before, part, drop, waits, blocks, notes = {}, {}, {}, set(), set(), [], [m for _, m in warn]
     for c in ch:
         where = lines[c["header"]][2:].strip()
         if c["end"] is None:
             raise Refused(f"{where}: the end of the tool-change code was not found")
-        refill, at = None, None
-        if not c["first_use"]:
-            at = next((i for i in range(c["end"] + 1, c["stop"]) if block.UNRETRACT.match(lines[i])), None)
+        if c["temp"] is None:
+            raise Refused(f"{where}: the nozzle temperature was not found")
+        if not block.fan_set(lines, c):
+            raise Refused(f"{where}: the slicer does not set the part fan after the tool change")
+        w = block.waits(lines, c)
+        wait = lines[w].split(";", 1)[0].strip() if w is not None else f"M109 S{c['temp']:g} T{c['tool']}"
+        if w is not None:
+            waits.add(w)
+        at = next((i for i in range(c["end"] + 1, c["stop"]) if block.UNRETRACT.match(lines[i])), None)
+        if c["first_use"]:
+            refill = block.PURGE_KEPT
+            if p["retract_mm"] > 0:                       # ours replaces the slicer's own pair
+                down = block.travel_retract(lines, c)
+                if down is None or at is None or float(block.RETRACT.match(lines[down])[1]) != float(block.UNRETRACT.match(lines[at])[1]):
+                    raise Refused(f"{where}: the slicer's retract on the way to the part was not found")
+                drop.add(down)
+                part[at] = ("D-63", block.at_part(p))
+        else:
             if at is None or block.UNRETRACT.match(lines[at]).group(1) != "10":
                 raise Refused(f"{where}: the slicer's 10 mm refill was not found (found: {lines[at] if at is not None else 'none'})")
             refill = "10"
-            moved.add(at)
+            part[at] = ("D-48 D-63", block.at_part(p))
         fil = names[c["tool"]] if c["tool"] < len(names) else "?"
-        if c["temp"] is None:
-            mm, why = None, "nozzle temperature not found in the file"
-        else:
-            mm, why = store.length(c["tool"], fil, c["temp"], p)
+        mm, why = store.length(c["tool"], fil, c["temp"], p)
         if mm is None:
             if p["uncalibrated"] == "stop":
                 raise Refused(f"T{c['tool']} with {fil}: {why}. Run the calibration, or allow the uncalibrated length")
@@ -82,19 +82,26 @@ def build(lines, store, process=None):
             note = f"T{c['tool']} with {fil}: {why}; {mm:g} mm used"
             if note not in notes:
                 notes.append(note)
-        pos = store.position(c["tool"])
-        insert[c["end"]] = block.template(c["n"], p, pos, mm, refill, custom)
-        blocks.append(dict(n=c["n"], at=c["end"], tool=c["tool"], layer=c["layer"], mm=mm, seconds=params.seconds(p, mm),
-                           refill=refill, pos=pos, custom=custom, temp=c["temp"]))
+        pos, purge = store.position(c["tool"]), c["temp"] if c["first_use"] else None
+        before[c["t"]] = block.before_pickup(c["n"], c["tool"])
+        insert[c["end"]] = block.template(c["n"], p, pos, mm, refill, custom, wait, purge)
+        blocks.append(dict(n=c["n"], at=c["end"], tool=c["tool"], layer=c["layer"], mm=mm, seconds=params.seconds(p, mm) + (block.PURGE_S if purge else 0),
+                           used=mm + (block.PURGE_MM if purge else 0), wait=wait, purge=purge, refill=refill, pos=pos, custom=custom, temp=c["temp"]))
     new_fig, fig, fwarn = figures.updates(lines, blocks)
     out, first = [], ch[0]["header"]
     for i, l in enumerate(lines):
-        if i in moved:
-            out.append(f"; D-48 removed: {l}")
+        out += before.get(i, [])
+        if i in part:
+            ids, new = part[i]
+            out.append(f"; D-48 removed: {l}" if new is None else l if new == l else f"{new} ; {ids} was: {l}")
+        elif i in drop:
+            out.append(f"; D-63 removed: {l}")
+        elif i in waits:
+            out.append(f"; D-56 removed: {l}")
         elif i in new_fig:
             out.append(new_fig[i])
         elif p["skip_startup"] and (i < first or l.startswith("TIMELAPSE_")):
-            out.append(startup(l))
+            out.append(block.startup(l))
         else:
             out.append(l)
         out += insert.get(i, [])

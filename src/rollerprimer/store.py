@@ -2,6 +2,7 @@
 
 bench    settings of the calibration window (only values that differ from the defaults). The settings that change the
          print are not here: OrcaSlicer keeps them in the process preset
+presets  settings that belong to a filament, by its name (only values that differ from what applies without them)
 tools    roller position per tool, offset in mm from the tool's purge point
 lengths  push length per tool + filament, one value per measured temperature, with the conditions it was measured in
 kept     filament each tool was left retracted by a job of this window, valid until the next print starts
@@ -34,7 +35,8 @@ class Store:
     def __init__(self, folder, process=dict):
         self.process = process                          # function: the values of the process preset
         self.folder, self.path, self.lock = folder, os.path.join(folder, "rollerprimer.json"), threading.RLock()
-        self.d = dict(version=2, bench={}, tools={}, lengths={}, kept={}, runs=[], park={})
+        self.d = dict(version=2, bench={}, tools={}, lengths={}, kept={}, runs=[], park={}, presets={})
+        self.temps = {}                                 # print temperature by filament name, from the slicer
         self.load()
 
     def load(self):
@@ -57,9 +59,14 @@ class Store:
             os.replace(tmp, self.path)
 
     # ---- settings
-    def params(self, process=None):
-        """All settings: process = the values of the process preset, the rest from here."""
-        return params.fill({**(self.process() if process is None else process), **self.d["bench"]})
+    def params(self, process=None, filament=None, preset=True):
+        """All settings: process = the values of the process preset, the rest from here. filament: with its own values."""
+        v, name = {**(self.process() if process is None else process), **self.d["bench"]}, filament_name(filament or "")
+        if name in self.temps:
+            v["cal_temps"] = [self.temps[name]]
+        if name and preset:
+            v.update({k: x for k, x in self.d["presets"].get(name, {}).items() if k in params.FILAMENT_KEYS})
+        return params.fill(v)
 
     def save_bench(self, values):
         p = params.fill({k: v for k, v in dict(values).items() if k in params.BENCH_KEYS})
@@ -68,6 +75,17 @@ class Store:
             raise ValueError("; ".join(f"{params.BY_KEY[k]['label']}: {m}" for k, m in err))
         with self.lock:
             self.d["bench"] = params.changed(p, params.BENCH_KEYS)
+            self.save()
+
+    def save_filament(self, filament, values):
+        """Only what differs from what applies anyway, so a new temperature in the slicer still counts."""
+        base = self.params(filament=filament, preset=False)
+        p = {**base, **{k: v for k, v in dict(values).items() if k in params.FILAMENT_KEYS}}
+        err, _ = params.check(p)
+        if err:
+            raise ValueError("; ".join(f"{params.BY_KEY[k]['label']}: {m}" for k, m in err))
+        with self.lock:
+            self.d["presets"][filament_name(filament)] = {k: p[k] for k in params.FILAMENT_KEYS if p[k] != base[k]}
             self.save()
 
     # ---- roller position
@@ -84,14 +102,14 @@ class Store:
             self.save()
 
     # ---- push length
-    def set_length(self, tool, filament, points, push_f, source, pos=None):
-        """pos = the roller position it was measured at (default: the one stored now)."""
+    def set_length(self, tool, filament, points, push_f, source, pos=None, run=None):
+        """run = the result it comes from. pos = the roller position it was measured at (default: the one stored now)."""
         pts = {f"{float(t):g}": round(float(mm), 2) for t, mm in points.items()}
         if not pts or any(not 0.2 <= mm <= MAX_PUSH for mm in pts.values()):
             raise ValueError(f"push lengths must be from 0.2 to {MAX_PUSH:g} mm")
         dx, dy = pos or self.position(tool)
         with self.lock:
-            self.d["lengths"][f"T{tool}|{filament_name(filament)}"] = dict(points=pts, push_f=push_f, dx=dx, dy=dy, source=source, when=stamp())
+            self.d["lengths"][f"T{tool}|{filament_name(filament)}"] = dict(points=pts, push_f=push_f, dx=dx, dy=dy, source=source, when=stamp(), run=run)
             self.save()
 
     def length(self, tool, filament, temp, p):

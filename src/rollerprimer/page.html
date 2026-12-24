@@ -9,7 +9,7 @@
 <script>
 /*COMMON*/
 let S=null,K=null,view='roller',edit=null,base='',chk={errors:[],warnings:[]},toast='',seq=0,waiting={},picked={tool:0},pts={},typedX={},shown={},open=new Set();
-const GROUPS=['cal','scan','score'], UNDO='Back to the saved value';
+const GROUPS=['fil','cal','scan','score'], UNDO='Back to the saved value';
 const send=m=>orca.postMessage(m);
 function act(name,args={}){const id=++seq;send({type:'action',id,name,args});return new Promise(r=>waiting[id]=r)}
 async function go(name,args){const r=await act(name,args);say(r.note,!r.ok);return r.ok}
@@ -18,9 +18,11 @@ orca.onMessage(m=>{
   if(m.type==='schema'){K=m;return}
   if(m.type==='check'){chk=m;marks();return}
   if(m.type!=='state')return;
-  S=m;if(m.reply&&waiting[m.reply.id]){waiting[m.reply.id](m.reply);delete waiting[m.reply.id]}
+  S=m;S.all=m.values;own();if(m.reply&&waiting[m.reply.id]){waiting[m.reply.id](m.reply);delete waiting[m.reply.id]}
   if(K)draw()});
 const fil=t=>S.filaments[t]||'';
+/* the settings of the picked tool's filament over the ones for all */
+function own(){S.values={...S.all,...S.own[picked.tool]}}
 const busy=()=>S.job.running, can=()=>S.printer.ok&&!S.printer.busy&&!busy(), dirty=()=>!!edit&&!same(edit,S.values);
 function ask(title,body,yes,then){const d=$('#dlg');
   d.innerHTML=`<form method="dialog"><div class="band">${esc(title)}</div><div class="in">${body}</div><div class="foot"><button class="b go" value="ok">${esc(yes)}</button><button class="b" value="no" formnovalidate>Cancel</button></div></form>`;
@@ -34,17 +36,17 @@ printer(){const p=S.printer,on=p.tools.findIndex(t=>t.state==='on the carriage')
   return `<div class="band">${IC.printer}Printer<span class="end">${esc(S.host)}</span></div><div class="pad ${p.ok?'':'err'}" id="pstate">${esc(p.text)+(on>=0?`, T${on} on the carriage`:'')}</div>`},
 filaments(){return `<div class="band">${IC.filament}Filament<span class="end">Push length</span></div><div style="padding:4px 0">${[0,1,2,3].map(t=>`<div class="fil ${t===picked.tool?'on':''}" data-tool="${t}"><button class="no" aria-label="Select T${t}" aria-pressed="${t===picked.tool}">T${t}</button><span class="nm" title="${esc(fil(t))}">${esc(fil(t))||'<span class="muted">None</span>'}</span><span class="st">${lenOf(t)}</span></div>`).join('')}</div>`},
 settings(){
-  if(!edit||base!==JSON.stringify(S.values)){edit={...S.values};base=JSON.stringify(S.values);send({type:'check',values:edit})}
+  if(!edit||base!==JSON.stringify(S.values)){edit={...S.values,...kept};kept={};base=JSON.stringify(S.values);send({type:'check',values:edit})}
   return `<div class="band">${IC.process}Settings<span class="end line"><button class="ib" data-a="save" title="Save" aria-label="Save">${IC.save}</button><button class="ib" data-a="undo" title="Undo all changes" aria-label="Undo all changes">${IC.undo}</button></span></div>
   <div class="note" id="dirty" hidden></div>
-  ${GROUPS.map(g=>`<details class="set" data-g="${g}" ${open.has(g)?'open':''}><summary class="grp">${IC[g]}${esc(K.groups.find(x=>x[0]===g)[1])}</summary>${K.spec.filter(s=>s.group===g).map(s=>field(s,edit[s.key])).join('')}</details>`).join('')}<div style="height:24px"></div>`}};
+  ${GROUPS.map(g=>`<details class="set" data-g="${g}" ${open.has(g)?'open':''}><summary class="grp">${IC[g]}${esc(g==='fil'&&fil(picked.tool)||K.groups.find(x=>x[0]===g)[1])}</summary>${K.spec.filter(s=>s.group===g).map(s=>field(s,edit[s.key])).join('')}</details>`).join('')}<div style="height:24px"></div>`}};
 function marks(){ if(!edit||!S||!$('#dirty'))return;
   for(const s of K.spec){const f=l=>l.find(x=>x[0]===s.key)?.[1];mark(s,edit,S.values,f(chk.errors),f(chk.warnings))}
   const d=dirty(),bad=chk.errors.length>0,n=$('#dirty');n.hidden=!d&&!bad;n.textContent=bad?'See the red lines':'Not saved';
   $('[data-a=save]').disabled=bad||!d;$('[data-a=undo]').disabled=!d}
 /* ---- right: work area */
 const TIP={scan:'Finds the middle of the roller. Stores nothing.',place:'Puts the nozzle on the roller at this X. A tool already there docks first.',accept:'Stores this X and docks the tool.',
-  cal:'Measures how much this tool must push on the roller. Once per filament.',test:'Runs the roller block and measures the filament still missing.',alen:'Stores this push length.',
+  cal:'Measures how much this tool must push on the roller. Once per filament.',test:'Runs the roller block and measures the filament still missing.',alen:'Stores the new lengths.',
   stop:'Stops the job and turns the heaters off.',park:'Docks the tool. Stores nothing.'};
 const B=(a,text,go,on)=>`<button class="b ${go?'go':''}" data-a="${a}" title="${TIP[a]}" ${on?'':'disabled'}>${text}</button>`;
 const TOP={roller:()=>B('scan',`Scan T${picked.tool}`,1,can()&&!S.placed),
@@ -60,14 +62,19 @@ roller(){
   return `<div class="row"><label title="Distance from the purge point to the middle of the roller">T${t} &nbsp;X <input type="number" id="px" step="0.05" value="${esc(fieldX(t))}" aria-label="Middle of the roller for T${t}" ${busy()?'disabled':''}> mm</label>${B('place','Move there',0,can())}${B('accept','Accept',1,atField(t))}</div>
   <h3>Stored</h3><table class="slim">${S.tools.map(q=>`<tr class="${q.tool===t?'on':''}"><td>T${q.tool}</td><td class="${q.info?'':'muted'}" title="${q.info?esc(cap(q.info.source)+', '+q.info.when):'Not measured'}">${q.pos[0].toFixed(2)} mm${q.info?'':' (default)'}</td><td>${q.info?`<button class="ib" data-a="rpos" data-t="${q.tool}" title="Reset" aria-label="Reset T${q.tool}" ${busy()?'disabled':''}>${IC.undo}</button>`:''}</td></tr>`).join('')}</table>`},
 cal(){
-  const t=picked.tool,r=S.runs.find(r=>r.kind==='calibration'&&r.tool===t&&r.filament===fil(t));
-  return `${dirty()?'<p class="warn">Save the settings first</p>':''}${r?measured(r):`<p class="muted">T${t}: not measured</p>`}
-  ${S.lengths.length?`<h3>Stored</h3><table>${S.lengths.map((l,i)=>`<tr class="${l.tool===t&&l.filament===fil(t)?'on':''}"><td>T${l.tool}</td><td>${esc(l.filament)}</td><td>${pushed(l.points)}${l.stale?` <span class="warn" title="${esc(l.stale)}">Out of date</span>`:''}</td><td><button class="ib" data-a="forget" data-i="${i}" title="Remove" aria-label="Remove">${IC.del}</button></td></tr>`).join('')}</table>`:''}`},
+  const old=S.lengths.map((l,i)=>[l,i]).filter(([l])=>fil(l.tool)!==l.filament),del=i=>`<button class="ib" data-a="forget" data-i="${i}" title="Remove" aria-label="Remove">${IC.del}</button>`;
+  return `${dirty()?'<p class="warn">Save the settings first</p>':''}<table><tr><th></th><th>New</th><th>kHz per step</th><th>Stored</th><th></th></tr>${[0,1,2,3].map(t=>{const r=lastCal(t),i=S.lengths.findIndex(l=>l.tool===t&&l.filament===fil(t));
+    return `<tr class="${t===picked.tool?'on':''}"><td>T${t}</td><td>${r&&fresh(t)?news(r):''}</td><td class="muted">${r?r.pushes.map(p=>p.levels.map(x=>(x/1000).toFixed(1)).join(' ')).join('<br>'):''}</td><td>${lenOf(t)}</td><td>${i<0?'':del(i)}</td></tr>`}).join('')}</table>
+  <div class="row">${B('alen','Accept',1,!busy()&&toStore().length)}</div>
+  ${old.length?`<details><summary class="muted">Other filaments</summary><table>${old.map(([l,i])=>`<tr><td>T${l.tool}</td><td>${esc(l.filament)}</td><td>${pushed(l.points)}</td><td>${del(i)}</td></tr>`).join('')}</table></details>`:''}`},
 runs(){return S.runs.length?`<table>${S.runs.map(r=>`<tr><td class="muted">${esc(r.when)}</td><td>T${r.tool}</td><td>${{scan:'Roller',calibration:'Calibration',test:'Test'}[r.kind]}</td><td>${result(r)}</td></tr>`).join('')}</table>`:'<p class="muted">None</p>'}};
 const result=r=>r.kind==='scan'?`${r.dx.toFixed(2)} mm`:r.kind==='test'?`${r.mean.toFixed(2)} mm missing, ${r.push_mm} mm push${r.settings==='default settings'?'':`, ${esc(r.settings)}`}`:pushed(r.proposed)||'<span class="warn">No maximum</span>';
-function measured(r){
-  const T=[...new Set(r.pushes.map(p=>p.temp))].sort((a,b)=>a-b);
-  return `${r.note?`<p class="warn">${esc(cap(r.note))}</p>`:''}${T.map(k=>`<div class="row"><label title="Push that reaches full pressure">T${r.tool} &nbsp;${k} °C ${r.proposed[k]===undefined?'<span class="warn">No maximum</span>':`<input type="number" step="0.1" min="0.2" max="${K.max_push}" data-pt="${r.id}|${k}" aria-label="Push length at ${k} °C" value="${pts[r.id+'|'+k]??r.proposed[k]}"> mm`}</label>${k===T.at(-1)?B('alen','Accept',1,Object.keys(r.proposed).length).replace('data-a',`data-id="${r.id}" data-a`):''}</div>`).join('')}`}
+/* the newest calibration of a tool with its filament, and whether it still waits for Accept */
+const lastCal=t=>S.runs.find(r=>r.kind==='calibration'&&r.tool===t&&r.filament===fil(t));
+const fresh=t=>{const r=lastCal(t);return !!r&&S.lengths.find(l=>l.tool===t&&l.filament===fil(t))?.run!==r.id};
+const toStore=()=>[0,1,2,3].filter(t=>fresh(t)&&Object.keys(lastCal(t).proposed).length).map(lastCal);
+function news(r){const T=[...new Set(r.pushes.map(p=>p.temp))].sort((a,b)=>a-b);
+  return T.map(k=>`<div title="${esc(cap(r.note||'Push that reaches full pressure'))}">${r.proposed[k]===undefined?'<span class="warn">No maximum</span>':`<input type="number" style="width:72px" step="0.1" min="0.2" max="${K.max_push}" data-pt="${r.id}|${k}" aria-label="T${r.tool} at ${k} °C" value="${pts[r.id+'|'+k]??r.proposed[k]}"> mm`}${T.length>1?` <span class="muted">${k} °C</span>`:''}</div>`).join('')}
 /* ---- drawing: each part only when what it shows has changed, and never under the user's cursor */
 function part(id,key,html,after){key=JSON.stringify(key);if(shown[id]===key)return;const el=$('#'+id),f=document.activeElement;
   if(shown[id]&&el.contains(f)&&/INPUT|SELECT/.test(f.tagName))return;shown[id]=key;el.innerHTML=html();after?.()}
@@ -75,24 +82,28 @@ function draw(){
   const lens=S.lengths,t=picked.tool;
   part('p_printer',[S.host,S.printer.ok,S.printer.text,S.printer.tools],P.printer);
   part('p_fil',[S.filaments,lens,t],P.filaments);
-  part('p_set',[S.values],P.settings,marks);
+  part('p_set',[S.values,fil(t)],P.settings,marks);
   document.querySelectorAll('[data-v]').forEach(b=>b.setAttribute('aria-selected',b.dataset.v===view));
   part('acts',[view,t,can(),!!S.placed,dirty()],TOP[view]);
-  part('main',[view,t,S.tools,lens,S.runs.map(r=>r.id),S.process,S.values,S.placed,can(),busy(),dirty(),fil(t)],V[view]);
+  part('main',[view,t,S.filaments,S.tools,lens,S.runs.map(r=>r.id),S.process,S.values,S.placed,can(),busy(),dirty(),fil(t)],V[view]);
   foot()}
 function foot(){ if(!S)return;const j=S.job;
   $('#job').innerHTML=`<div class="t">${j.name?`<b>${esc(j.name)}</b>`:''} ${j.name&&!j.error?esc(j.step):''} ${j.error?`<span class="err">${esc(cap(j.error))}</span>`:''} ${toast}
    ${j.error&&j.log.length?`<details ${picked.log?'open':''}><summary class="muted">Log</summary><pre id="log">${esc(j.log.join('\n'))}</pre></details>`:''}</div>
    ${j.running&&j.total>1?`<progress max="${j.total}" value="${j.done}"></progress>`:''}${j.running?B('stop','Stop',0,1):S.printer.tools.some(t=>t.state==='on the carriage')||S.placed?B('park','Park tool',0,can()):''}`;
   const d=$('#job details');if(d)d.ontoggle=()=>picked.log=d.open}
+/* another tool: what was typed for all filaments stays */
+let kept={};
+function pick(t){if(dirty())kept=Object.fromEntries(Object.entries(edit).filter(([k,v])=>!(k in S.own[0])&&!same(v,S.values[k])));
+  picked.tool=t;own();edit=null;draw()}
 const reset=()=>{edit=null;shown.p_set='';draw()};
 /* ---- events */
 document.addEventListener('click',async e=>{
   const at=s=>e.target.closest(s);let n;
   if(n=at('[data-v]')){view=n.dataset.v;draw();$('#main').scrollTop=0;return}
   if(n=at('[data-un]')){edit[n.dataset.un]=S.values[n.dataset.un];shown.p_set='';send({type:'check',values:edit});draw();return}
-  if(n=at('[data-tool]')){picked.tool=+n.dataset.tool;draw();return}
-  const b=at('[data-a]');if(!b)return;const id=b.dataset.id,a=b.dataset.a,t=picked.tool,f=fil(t);say('');
+  if(n=at('[data-tool]')){pick(+n.dataset.tool);return}
+  const b=at('[data-a]');if(!b)return;const a=b.dataset.a,t=picked.tool,f=fil(t);say('');
   ({scan:()=>confirmRun(`Scan T${t}`,()=>go('scan',{tool:t,confirmed:true})),
     place:()=>{const run=()=>go('place',{tool:t,x:+fieldX(t),confirmed:true});S.placed?run():confirmRun(`Move T${t} to the roller`,run)},
     accept:()=>go('accept'),rpos:()=>go('reset_position',{tool:+b.dataset.t}),
@@ -100,9 +111,9 @@ document.addEventListener('click',async e=>{
     test:()=>confirmRun(`Test settings on T${t}`,()=>go('test',{tool:t,filament:f,confirmed:true}),1),
     park:()=>confirmRun('Park tool',()=>go('park',{confirmed:true})),
     stop:()=>go('stop'),
-    alen:()=>{const r=S.runs.find(r=>r.id===id);go('accept_lengths',{id,points:Object.fromEntries(Object.keys(r.proposed).map(k=>[k,pts[id+'|'+k]??r.proposed[k]]))})},
+    alen:async()=>{for(const r of toStore())if(!await go('accept_lengths',{id:r.id,points:Object.fromEntries(Object.keys(r.proposed).map(k=>[k,pts[r.id+'|'+k]??r.proposed[k]]))}))break},
     forget:()=>{const l=S.lengths[+b.dataset.i];go('forget_length',{tool:l.tool,filament:l.filament})},
-    save:async()=>{if(await go('save_settings',{values:edit}))reset()},undo:reset})[a]?.()});
+    save:async()=>{if(await go('save_settings',{values:edit,filament:fil(t)}))reset()},undo:reset})[a]?.()});
 document.addEventListener('input',e=>{const t=e.target,k=t.dataset.k;
   if(k){const s=K.spec.find(s=>s.key===k);edit[k]=typed(s,t);send({type:'check',values:edit});marks();draw()}
   if(t.dataset.pt)pts[t.dataset.pt]=+t.value; if(t.id==='px'){const q=picked.tool;typedX[q]={id:lastScan(q)?.id,v:t.value};$('[data-a=accept]').disabled=!atField(q)}});

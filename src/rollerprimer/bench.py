@@ -86,11 +86,11 @@ class Bench:
 class Rig:
     """One tool on one printer during a job."""
 
-    def __init__(self, bench, tool):
+    def __init__(self, bench, tool, filament=None):
         self.b, self.u, self.t, self.probe = bench, bench.client(), tool, tool_name(tool)
-        self.p, self.pos = bench.store.params(), bench.store.position(tool)   # as they are now: both may change during a job
+        self.p, self.pos = bench.store.params(filament=filament), bench.store.position(tool)   # as they are now: both may change during a job
         self.id = time.strftime("%Y%m%d%H%M%S")
-        self.rec, self.on_roller, self.purge_at = None, False, None
+        self.rec, self.on_roller, self.purge_at, self.blowing = None, False, None, False
         err, _ = params.check(self.p)
         if err:
             raise ValueError(f"{params.BY_KEY[err[0][0]]['label']}: {err[0][1]}")
@@ -109,7 +109,8 @@ class Rig:
             self.b.log(f"while stopping: {e}")
             self.b.hot = True
         for do in ([self.back] if self.on_roller else []) + \
-                ([lambda: self.u.gcode(f"FREQUENCY_MEASURE PROBE={self.probe} NAME={self.rec}", 60)] if self.rec else []):
+                ([lambda: self.u.gcode(f"FREQUENCY_MEASURE PROBE={self.probe} NAME={self.rec}", 60)] if self.rec else []) + \
+                ([lambda: self.u.gcode("M107", 30)] if self.blowing else []):
             try:
                 do()
             except Exception as e:
@@ -149,6 +150,54 @@ class Rig:
 
     def keep(self, mm):
         self.b.store.set_kept(self.t, mm, self.u.last_job())
+
+    # ---- known start of the push calibration
+    def fill(self):
+        """Fills the nozzle, whatever was left retracted before, and leaves it clean in the dock with 10 mm retracted, as
+        after a print."""
+        p, u, b, t = self.p, self.u, self.b, self.t
+        temp = max(p["cal_temps"])
+        b.step(f"Heating to {temp:g} °C")
+        u.pickup(t)
+        self.g(f"M104 S{temp:g} T{t} A0", TO_PURGE, "M400")
+        for _ in range(150):
+            b.sleep(u.wait)
+            if u.temperature(t) >= temp - 2:
+                break
+        else:
+            raise PrinterError(f"T{t} did not reach {temp:g} °C")
+        b.sleep(p["cal_soak_s"] * u.wait)
+        refill = self.retracted()
+        goal = self.purge_clean(temp, p["cal_prep_mm"], refill)
+        u.park()
+        return dict(refill=refill, mm=p["cal_prep_mm"], temp=temp, wipe=goal)
+
+    def purge_clean(self, temp, mm, refill=0):
+        """At the purge point, hot: refill, purge, retract, cool, one wipe; heater off. The fan cools the strand and the
+        nozzle: a wipe at print temperature leaves the strand hanging. Returns the temperature of the wipe."""
+        p, u, b, t = self.p, self.u, self.b, self.t
+        b.step("Purging")
+        self.blowing = True
+        self.g("M106 S255")
+        b.sleep(2 * u.wait)
+        if u.fan(t) < 0.99:
+            raise PrinterError(f"the part fan of T{t} does not start: the nozzle could not be wiped clean")
+        self.keep(0)
+        self.g("M83", *([f"G1 E{refill:g} F{p['refill_f']:g}"] if refill else []), f"G1 E{mm:g} F360", f"G1 E-{SWAP_RETRACT} F3600", "M400")
+        self.keep(SWAP_RETRACT)
+        u.heaters_off()
+        goal = temp - p["cal_wipe_drop"]
+        b.step(f"Cooling to {goal:g} °C, then wipe")
+        for _ in range(240):
+            if u.temperature(t) <= goal:
+                break
+            b.sleep(0.5 * u.wait)
+        else:
+            raise PrinterError(f"T{t} did not cool to {goal:g} °C")
+        self.g(WIPE, "M400", "M107")
+        self.blowing = False
+        b.log(f"purge: refill {refill:g} mm, {mm:g} mm at {temp:g} °C, wiped at {goal:g} °C")
+        return goal
 
     # ---- hot steps of the settings test: it needs a known starting point, so it purges in free air
     def prepare(self, temp):
@@ -343,22 +392,36 @@ def order(temps, rounds):
     return [t for r in range(rounds) for t in (temps[r % len(temps):] + temps[:r % len(temps)])]
 
 
+SPREAD = 1.0                 # mm: runs of one tool that differ by more give no length
+
+
+def peaks(pushes, temp):
+    return sorted(q["peak"] for q in pushes if q["temp"] == temp and q["peak"] and not q["rising"])
+
+
 def propose(pushes, margin):
-    """Highest reading per temperature + margin, rounded up to 0.1 mm."""
+    """Middle reading per temperature + margin, rounded up to 0.1 mm (D-58). None if the readings differ too much."""
     out = {}
     for t in sorted({q["temp"] for q in pushes}):
-        v = [q["peak"] for q in pushes if q["temp"] == t and q["peak"] and not q["rising"]]
-        if v:
-            out[f"{t:g}"] = min(MAX_PUSH, math.ceil(round((max(v) + margin) * 10, 6)) / 10)
+        v = peaks(pushes, t)
+        if v and v[-1] - v[0] <= SPREAD + 1e-6:
+            out[f"{t:g}"] = min(MAX_PUSH, math.ceil(round((st.median_high(v) + margin) * 10, 6)) / 10)
     return out
 
 
+def scattered(pushes):
+    """What to tell about the temperatures without a length, or ""."""
+    return "; ".join(f"not reliable at {t:g} °C: {v[0]:g} to {v[-1]:g} mm" for t in sorted({q["temp"] for q in pushes})
+                     for v in [peaks(pushes, t)] if v and v[-1] - v[0] > SPREAD + 1e-6)
+
+
 def calibrate(tool, filament):
-    """How much a tool must push on the roller after a tool change. Every step before the push is the one of a print:
-    docked and retracted, preheated in the dock, picked up, straight onto the roller, refill there. Then it pushes step by
-    step until the pressure no longer rises, and stops. Nothing is pushed out in free air."""
+    """How much a tool must push on the roller after a tool change. One purge first, so that the nozzle is full (Rig.fill).
+    Then every step before the push is the one of a print: docked and retracted, preheated in the dock, picked up, straight
+    onto the roller, refill there. Then it pushes step by step until the pressure no longer rises, and stops. Last, a short
+    purge and the same wipe as after the first one."""
     def job(b):
-        with Rig(b, tool) as r:
+        with Rig(b, tool, filament) as r:
             p, u, pushes, note = r.p, r.u, [], ""
             plan, v, step = order(sorted(p["cal_temps"]), p["cal_rounds"]), p["push_f"] / 60, p["cal_step_mm"]
             listen = QUEUE + step / v + v / 5000 + 0.05
@@ -371,13 +434,15 @@ def calibrate(tool, filament):
                 raise PrinterError(f"T{m[0]} is on the carriage: press Park tool first")
             u.home()
             b.step("Starting", 0, len(plan))
-            after = dict(p, wipes_after_push=max(1, p["wipes_after_push"]))    # docked with a clean nozzle in any case
+            start = r.fill()
+            sealed = analyze.sealed(step)
 
             def heat(temp):
                 r.g(f"M104 S{p['cal_dock_temp']:g} T{tool} A0")
                 if u.temperature(tool) > p["cal_dock_temp"] + 5:
                     b.sleep(p["cal_dock_s"] * u.wait)
                 low = u.temperature(tool)
+                b.step(f"Heating to {temp:g} °C")
                 r.g(f"M104 S{temp:g} T{tool} A0")
                 for i in range(150):
                     b.sleep(u.wait)
@@ -391,7 +456,8 @@ def calibrate(tool, filament):
                 if abs(u.temperature(tool) - temp) > 6:
                     raise PrinterError(f"T{tool} is at {u.temperature(tool):g} °C instead of {temp:g}")
                 refill = r.retracted()
-                r.g("M83", *block.approach(p), "M400")
+                r.blowing = True
+                r.g("M83", block.FAN, *block.approach(p, f"M109 S{temp:g} T{tool}"), "M400")      # the fan as in a print (D-59)
                 r.at_purge()
                 free = st.median(x for _, x in u.burst(tool, 0.15))
                 r.on_roller = True
@@ -405,21 +471,19 @@ def calibrate(tool, filament):
                 while n is None and (len(levels) + 1) * step <= p["cal_push_mm"] + 1e-6:
                     r.g(f"G1 E{step:g} F{p['push_f']:g}", "G4 P0")
                     levels.append(analyze.steady(u.burst(tool, listen), free))
-                    b.step(f"{temp:g} °C: {len(levels) * step:g} mm pushed, {levels[-1] / 1000:.1f} kHz")
-                    if levels[-1] < -p["cal_cap_hz"]:
-                        raise PrinterError(f"the sensor reached {levels[-1] / 1000:.1f} kHz, past the limit")
-                    n = analyze.maximum(levels, p["cal_grow_pct"] / 100)
-                # as at the end of a print's tool change, with the slicer's own small retract on the way
-                r.g("M400", *block.leave(after, r.pos)[:-2], "G1 E-1.2 F1800", block.TO_IDLE, "G90", "G0 X135 Y167 F12000", "G1 E1.2 F1800",
-                    f"G1 E-{SWAP_RETRACT} F3600", "M400")
+                    b.step(f"{len(levels) * step:g} mm, {levels[-1] / 1000:.1f} kHz")
+                    if analyze.dropped(levels, p["cal_drop_pct"] / 100, sealed):
+                        b.log(f"kHz per step {', '.join(f'{x / 1000:.1f}' for x in levels)}")
+                        raise PrinterError(f"the pressure fell from {min(levels) / 1000:.1f} to {levels[-1] / 1000:.1f} kHz at {len(levels) * step:g} mm: the motor may have skipped")
+                    n = analyze.maximum(levels, p["cal_grow_pct"] / 100, sealed)
+                r.g("M400", *block.off(p, r.pos), "M400")
                 r.on_roller = False
-                r.keep(SWAP_RETRACT)
-                r.g(f"M104 S{p['cal_dock_temp']:g} T{tool} A0")
+                r.purge_clean(temp, p["cal_end_mm"])
                 u.park()
                 return dict(temp=temp, peak=n and round(n * step, 2), rising=n is None, lowest=min(levels), refill=refill, dock=low, levels=levels)
             try:
                 for i, temp in enumerate(plan):
-                    b.step(f"Push {i + 1} of {len(plan)}, {temp:g} °C: heating in the dock", i)
+                    b.step("Cooling in the dock", i)
                     a = cycle(temp)
                     pushes.append(a)
                     b.log(f"{temp:g} °C: " + (f"no maximum within {p['cal_push_mm']:g} mm" if a["rising"] else f"full pressure after {a['peak']:g} mm") +
@@ -433,8 +497,12 @@ def calibrate(tool, filament):
                 note = f"stopped after {len(pushes)} of {len(plan)} pushes: {e}"      # the pushes so far are good
                 b.log(note)
                 r.leave_after_fault()
+            odd = scattered(pushes)
+            if odd:
+                b.log(odd)
+                note = "; ".join(x for x in (note, odd) if x)
             r.finish()
-            return save(r, "calibration", filament=filament, pos=r.pos, push_f=p["push_f"], note=note, pushes=pushes,
+            return save(r, "calibration", filament=filament, pos=r.pos, push_f=p["push_f"], note=note, purge=start, pushes=pushes,
                         proposed=propose(pushes, p["margin_mm"]),
                         curves=[dict(label=f"{a['temp']:g} °C", points=[(round((k + 1) * step, 2), round(x / 1000, 2)) for k, x in enumerate(a["levels"])])
                                 for a in pushes])
@@ -443,16 +511,16 @@ def calibrate(tool, filament):
 
 # ---------------------------------------------------------------- settings test
 def score(tool, filament):
-    """Runs the real roller block after a real tool swap, then the slicer's retract, travel and unretract, and measures
+    """Runs the real roller block after a real tool swap, then the travel and the refill at the part, and measures
     how much filament is still missing: mm extruded before the flow is at 90 %, compared with a full nozzle."""
     def job(b):
-        with Rig(b, tool) as r:
+        with Rig(b, tool, filament) as r:
             p, base = r.p, params.cal_base(r.p)
             mm, why = b.store.length(tool, filament, base, p)
             if mm is None:
                 mm = p["start_push_mm"]
                 b.log(f"{why}: {mm:g} mm used")
-            speed, tr, back = p["push_f"] / 60, p["score_travel_s"], p["score_retract_mm"]
+            speed, tr, back = p["push_f"] / 60, p["score_travel_s"], p["retract_mm"]
             b.step("Starting", 0, p["score_rounds"])
             r.prepare(base)
             ref, _ = r.reference(base)
@@ -466,14 +534,16 @@ def score(tool, filament):
                 r.dock(base)
                 r.on_roller = True
                 r.keep(0)
-                r.g(*block.body(p, r.pos, mm, str(SWAP_RETRACT)), "M400")
-                r.on_roller = False
-                pair = ([f"G1 E-{back:g} F3600"], [f"G1 E{back:g} F1800"]) if back else ([], [])
+                r.blowing = True
+                r.g(*block.body(p, r.pos, mm, str(SWAP_RETRACT), f"M109 S{base:g} T{tool}"), "M400", "M107")
+                r.on_roller = r.blowing = False
+                r.keep(back)                                  # the block leaves it retracted (D-63)
                 r.g(TO_PURGE, "M400")
-                rec = r.record(f"test{i}", [*pair[0], f"G4 P{tr * 1000:.0f}", *pair[1], f"G1 E{p['cal_purge_mm']:g} F{p['push_f']:g}",
+                rec = r.record(f"test{i}", [f"G4 P{tr * 1000:.0f}", *([block.at_part(p)] if back else []), f"G1 E{p['cal_purge_mm']:g} F{p['push_f']:g}",
                                             "M400", "G4 P1000"])
+                r.keep(0)
                 full_mm = analyze.reach(full, 2.0, speed, hz)
-                got = analyze.reach(rec, tr + back / 60 + back / 30, speed, hz)
+                got = analyze.reach(rec, tr + back / 30, speed, hz)
                 r.wipes()
                 if got is None or full_mm is None:
                     raise PrinterError("the flow never reached its normal level after the block")

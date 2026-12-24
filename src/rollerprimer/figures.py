@@ -23,14 +23,14 @@ def nums(text):
 
 
 def updates(lines, blocks):
-    """{line index: new text}. blocks: dicts(at = index after which the block is added, tool, layer, mm, seconds)."""
+    """{line index: new text}. blocks: dicts(at = index after which the block is added, tool, layer, used, seconds). used = mm of filament."""
     out, warn = {}, []
     total = key(lines, "estimated printing time (normal mode)")
     old = parse_time(total) if total else 0
     add = sum(b["seconds"] for b in blocks)
     if not old:
         warn.append("no print time found in the file: time not updated")
-    mm = {t: sum(b["mm"] for b in blocks if b["tool"] == t) for t in range(4)}
+    mm = {t: sum(b["used"] for b in blocks if b["tool"] == t) for t in range(4)}
     used = nums(key(lines, "filament used [mm]"))
     per_tool = len(used) == 4
     if not per_tool:

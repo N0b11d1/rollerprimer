@@ -65,7 +65,7 @@ def scan(rows, ends, near, far, speed, edge):
     return out
 
 
-SEALED = -3000               # Hz: no maximum is accepted before the pressure is at least this strong
+SEALED = -3000               # Hz: no maximum is accepted before the pressure is at least this strong (steps of 1 mm)
 TOUCH = 400                  # Hz above free air: the nozzle is on the roller
 
 
@@ -75,10 +75,26 @@ def steady(values, free, pick=min):
     return round(pick(st.median(f[i:i + 3]) for i in range(len(f) - 2)))
 
 
-def maximum(levels, grow):
-    """The number of steps that reach full pressure: the last one before a step adds less than grow (0.10 = 10 %).
+def sealed(step):
+    """The same for shorter steps. Between two steps the pressure falls to almost nothing and needs about 0.5 mm to come
+    back, so a short step reads less (recordings of 24 Dec 2026)."""
+    return SEALED * min(1, step)
+
+
+def dropped(levels, share, limit=SEALED):
+    """True if the last step is weaker than the strongest before it by more than share. Good pushes: 8 % at most."""
+    top = min(levels[:-1], default=0)
+    return top < limit and levels[-1] > (1 - share) * top
+
+
+def maximum(levels, grow, limit=SEALED, weak=2):
+    """The number of steps that reach full pressure: the last one that beat the strongest before it by grow (0.10 = 10 %).
+    Known only after `weak` steps in a row that did not (D-58): one weak reading proves nothing (T0 and T2, 24 Dec 2026).
     levels = strongest signal per step. None: not yet."""
+    top, n = min(0, levels[0]) if levels else 0, 1
     for i in range(1, len(levels)):
-        if levels[i - 1] < SEALED and levels[i] > (1 + grow) * levels[i - 1]:
-            return i
+        if levels[i] < (1 + grow) * top:
+            top, n = levels[i], i + 1
+        elif top < limit and i + 1 - n >= weak:
+            return n
     return None

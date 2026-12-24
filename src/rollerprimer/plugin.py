@@ -21,6 +21,16 @@ def filaments():
     return list(orca.host.preset_bundle().current_filament_preset_names())
 
 
+def temps():
+    """Print temperature by tool, from the filament presets."""
+    out = []
+    for p in orca.host.preset_bundle().current_filament_presets():
+        v = p.config_value("nozzle_temperature")
+        v = v[0] if isinstance(v, (list, tuple)) else str(v).split(",")[0]
+        out.append(float(v))
+    return out
+
+
 def address():
     return orca.host.preset_bundle().current_printer_preset().config_value("print_host")
 
@@ -122,7 +132,7 @@ class RollerPrimerCalibration(orca.script.ScriptPluginCapabilityBase):
     def execute(self):
         if self.app is None:
             self.app = App(folder(), filaments, address, lambda: RollerPrimerBlocks.live.values(),
-                           lambda name: name in hosts())
+                           lambda name: name in hosts(), temps)
         if self.window is None or not self.window.is_open():
             self.window = orca.host.ui.create_window(html=ui.build("page.html"), title="RollerPrimer calibration", width=1180, height=720,
                                                      on_message=self.on_message, on_close=self.on_close)

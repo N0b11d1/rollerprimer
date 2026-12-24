@@ -132,6 +132,11 @@ class U1:
         n = tool_name(tool)
         return round(self.query({n: ["temperature"]})[n]["temperature"], 1)
 
+    def fan(self, tool):
+        """Speed of the tool's own part fan, 0 to 1."""
+        n = "fan" if tool == 0 else f"fan_generic e{tool}_fan"
+        return self.query({n: ["speed"]})[n]["speed"]
+
     def has_filament(self, tool):
         s = self.query({"print_task_config": ["filament_exist"]})["print_task_config"].get("filament_exist")
         return bool(s and s[tool])
@@ -166,14 +171,15 @@ class U1:
                 return
         raise PrinterError("the sensor recording does not start")
 
-    def burst(self, tool, seconds, gap=0.02, workers=8):
+    def burst(self, tool, seconds, gap=0.01, workers=8):
         """Sensor values during the next seconds, [(printer's time, Hz)]. One reading and its reply take 20 to 70 ms, so
-        several requests run side by side; values and times are then read once from the printer's own log."""
+        several requests run side by side; values and times are then read once from the printer's own log. Now and then the network loses the start of
+        a connection, which is then tried again a second later (real printer, 24 Dec 2026): such a reading is given up."""
         data = json.dumps({"script": f"INDUCTANCE_COIL_QUERY PROBE={tool_name(tool)}"}).encode()
         lock, sent, failed, t0 = threading.Lock(), [0], [], time.monotonic()
 
         def work():
-            while not failed:
+            while len(failed) <= max(1, seconds / gap / 10):
                 with lock:
                     i = sent[0]
                     if max(i * gap, time.monotonic() - t0) >= seconds:
@@ -181,7 +187,7 @@ class U1:
                     sent[0] += 1
                 time.sleep(max(0.0, t0 + i * gap - time.monotonic()))
                 try:
-                    self._open("/printer/gcode/script", data, 5)
+                    self._open("/printer/gcode/script", data, 0.3)
                 except Exception as e:
                     failed.append(e)
         crew = [threading.Thread(target=work, daemon=True) for _ in range(workers)]
@@ -189,9 +195,11 @@ class U1:
             c.start()
         for c in crew:
             c.join()
-        if failed:
-            raise failed[0] if isinstance(failed[0], PrinterError) else PrinterError(f"the sensor could not be read ({failed[0]})")
-        n = sent[0]
+        n = sent[0] - len(failed)
+        if len(failed) > max(1, seconds / gap / 10):
+            late = all(isinstance(getattr(f.__cause__, "reason", f.__cause__), TimeoutError) for f in failed)
+            raise PrinterError(f"the sensor answers too slowly ({len(failed)} of {sent[0]} readings lost): is a camera stream open?") if late else \
+                failed[0] if isinstance(failed[0], PrinterError) else PrinterError(f"the sensor could not be read ({failed[0]})")
         out = [(t, float(m[1])) for t, m in ((t, re.search(r"capture_freq: (\d+)", x)) for t, x in self.replies(2 * n + 10)) if m][-n:]
         if len(out) < max(3, 0.6 * seconds / gap) or max(b[0] - a[0] for a, b in zip(out, out[1:])) > 0.06:
             raise PrinterError(f"the sensor answers too slowly ({len(out)} values in {seconds:.2f} s): is a camera stream open?")
