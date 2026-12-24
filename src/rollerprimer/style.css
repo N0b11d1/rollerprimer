@@ -1,0 +1,65 @@
+/* Follows OrcaSlicer's Prepare tab. Orca injects the --orca-* colours (light or dark); the rest is mixed from them. Sizes and greys were measured on that tab; the font is Orca's own (font.py), else the system one. */
+:root{--bg:var(--orca-bg,#fff);--fg:color-mix(in srgb,var(--orca-fg,#262e30) 95%,var(--bg));--mut:color-mix(in srgb,var(--orca-fg,#262e30) 70%,var(--bg));--acc:var(--orca-accent,#009688);--accfg:var(--orca-accent-fg,#fff);
+ --band:color-mix(in srgb,var(--fg) 5%,var(--bg));--line:color-mix(in srgb,var(--fg) 9%,var(--bg));--box:color-mix(in srgb,var(--fg) 18%,var(--bg));--edge:color-mix(in srgb,var(--fg) 24%,var(--bg));
+ --btn:color-mix(in srgb,var(--fg) 13%,var(--bg));--sel:color-mix(in srgb,var(--acc) 14%,var(--bg));--mod:#f1754e;--bad:#d1432f;--ico:#949494}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;font:11pt/1.4 Orca,system-ui,"Segoe UI",Roboto,Oxygen,Ubuntu,var(--orca-font,sans-serif);color:var(--fg);background:var(--bg);overflow:hidden}
+body.work{display:grid;grid-template-columns:400px 1fr}
+#side{border-right:1px solid var(--edge);overflow-y:auto;min-height:0}
+#right{display:flex;flex-direction:column;min-width:0;min-height:0}
+.band{display:flex;align-items:center;gap:8px;height:34px;padding:0 12px 0 8px;background:var(--band)}
+.band .end{margin-left:auto;font-size:10pt;font-weight:400;color:var(--mut)}
+.pad{padding:10px}
+svg.i{width:18px;height:18px;flex:none;fill:none;stroke:var(--ico);stroke-linecap:round;stroke-linejoin:round}svg.i .a{stroke:var(--acc)}
+button,select,input{font:inherit;color:inherit}
+input,select,.val{height:31px;border:1px solid var(--box);border-radius:0;background:var(--bg);padding:0 8px}
+select{appearance:none;-webkit-appearance:none;padding:0 6px 0 24px;text-overflow:ellipsis;background:var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%236b6b6c'%3E%3Cpath d='M.5 1Q5 6 9.5 1'/%3E%3C/svg%3E") no-repeat 7px center}
+input:hover,select:hover,.val:hover{border-color:var(--acc)}
+:focus-visible,.val:focus-within{outline:none;border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+input[type=number]{appearance:textfield;-moz-appearance:textfield}input::-webkit-inner-spin-button{display:none}
+input[type=checkbox]{appearance:none;-webkit-appearance:none;width:15px;height:15px;padding:0;margin:0;flex:none;border-radius:2px}
+input[type=checkbox]:checked{border-color:var(--acc);background:var(--acc) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' fill='none' stroke='white' stroke-width='1.4'%3E%3Cpath d='M3 6.8l2.6 2.4L10 4.2'/%3E%3C/svg%3E") center no-repeat}
+.b{height:28px;padding:0 14px;border:1px solid transparent;border-radius:4px;background:var(--btn);cursor:pointer;white-space:nowrap}
+.b:hover{border-color:var(--box)}.b.go{background:var(--acc);color:var(--accfg)}.b.go:hover{filter:brightness(1.08)}
+.ib{display:inline-grid;place-items:center;width:26px;height:26px;padding:0;border:1px solid transparent;border-radius:4px;background:none;cursor:pointer;flex:none}.ib:hover{background:var(--btn)}
+button:disabled,input:disabled,select:disabled{opacity:.4;cursor:default}
+.muted{color:var(--mut)}.ok{color:var(--acc)}.warn{color:var(--mod)}.err{color:var(--bad)}
+.line{display:flex;gap:6px;align-items:center}.line .grow{flex:1;min-width:0}
+/* filaments */
+.fil{display:flex;align-items:center;gap:8px;padding:5px 10px 5px 7px;border-left:3px solid transparent;cursor:pointer}
+.fil.on{background:var(--sel);border-color:var(--acc)}
+.no{width:26px;height:26px;padding:0;border-radius:0;border:1px solid var(--box);display:grid;place-items:center;font-size:10pt;flex:none;background:var(--bg)}
+.fil.on .no{background:var(--acc);border-color:var(--acc);color:var(--accfg)}
+.fil .nm{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.25}.fil .st{width:104px;flex:none;font-size:10pt;text-align:right}
+/* tabs, as under Process */
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--edge)}.tabs button{border:0;border-radius:0;background:none;padding:7px 12px;border-bottom:3px solid transparent;cursor:pointer;margin-bottom:-1px;white-space:nowrap;color:var(--mut)}
+.tabs button:hover{color:var(--fg)}.tabs button[aria-selected=true]{color:var(--fg);border-color:var(--acc);font-weight:700}.tabs button.bad{color:var(--bad)}
+/* option groups and rows */
+.grp{display:flex;align-items:center;gap:5px;font-weight:700;margin:12px 6px 2px}.grp::after{content:"";flex:1;height:1px;background:var(--line)}
+.opt{display:grid;grid-template-columns:1fr 20px 144px;gap:4px;align-items:center;min-height:32px;padding:1px 12px 1px 34px}
+.opt.wide{grid-template-columns:1fr 20px 190px}
+.opt label{cursor:help}.opt.mod label{color:var(--mod)}.opt.off label,.opt.off .val{opacity:.45}
+.opt .un{width:20px;height:20px;visibility:hidden}.opt.mod .un{visibility:visible}.opt .un svg{width:13px;height:13px;stroke:var(--mod)}
+.val{display:flex;align-items:center;padding-right:6px}.val input{border:0;height:27px;flex:1;min-width:0;padding:0;background:none;box-shadow:none!important}.val span{color:var(--mut);font-size:10pt;white-space:nowrap}
+.opt select{width:100%}.opt .msg{grid-column:1/-1;font-size:10pt}.opt .msg:empty{display:none}.opt.wrong .val,.opt.wrong select{border-color:var(--bad)}
+.opt.wrong .val:focus-within,.opt.wrong select:focus{box-shadow:0 0 0 1px var(--bad)}
+.note{margin:8px 10px 0;padding:6px 10px;border-radius:4px;background:color-mix(in srgb,var(--mod) 14%,var(--bg));font-size:10pt}
+details.set>summary{cursor:pointer;list-style:none;min-height:30px}details.set>summary::-webkit-details-marker{display:none}
+.set>summary::before{content:"";width:6px;height:6px;margin:0 4px 0 2px;border:solid var(--ico);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}.set[open]>summary::before{transform:rotate(45deg)}
+table.slim{max-width:320px}.row input[type=number]{width:96px}
+/* work area */
+#top{display:flex;align-items:center;gap:8px;background:var(--band);padding:0 12px;height:44px;flex:none}#top .tabs{border:0;height:100%;flex:1}#top .tabs button{margin:0;padding:7px 9px}
+#main{flex:1;overflow:auto;padding:16px 20px}
+#main h3{font-size:11pt;margin:20px 0 6px}#main h3:first-child{margin-top:0}#main p{margin:0 0 10px;max-width:75ch}
+table{border-collapse:collapse;width:100%;max-width:900px}th{font-weight:400;color:var(--mut);text-align:left;font-size:10pt}td,th{padding:6px 12px 6px 8px;border-bottom:1px solid var(--line)}
+td{font-variant-numeric:tabular-nums}tr.on td{background:var(--sel)}td input[type=number]{width:76px}
+.row{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
+#job{display:flex;gap:12px;align-items:center;border-top:1px solid var(--line);padding:8px 12px;flex:none;min-height:46px}#job .t{flex:1;min-width:0}
+#job progress{width:200px;height:6px;accent-color:var(--acc)}#log{max-height:200px;overflow:auto;font:12px/1.6 ui-monospace,monospace;white-space:pre-wrap;margin:4px 0 0}
+dialog{border:1px solid var(--box);border-radius:4px;background:var(--bg);color:inherit;width:440px;padding:0}dialog::backdrop{background:#0006}
+dialog .band{justify-content:center;font-size:11pt}dialog .in{padding:16px 20px}dialog p{margin:0 0 12px}dialog label{display:flex;gap:10px;margin:8px 0;align-items:center}
+dialog .foot{display:flex;justify-content:flex-end;gap:10px;padding:0 20px 16px}dialog .b{min-width:80px}
+@media(max-width:1000px){body.work{grid-template-columns:320px 1fr}.opt{padding-right:10px}.fil .st{display:none}#top{height:auto;flex-wrap:wrap;padding-bottom:6px}#top .tabs{flex:none;height:40px;width:100%}#top .tabs button{padding:7px 8px}}
+/* process settings, inside OrcaSlicer's plugin window */
+body.cfg{display:flex;flex-direction:column}#form{flex:1;overflow:auto;padding-bottom:16px}#foot{display:flex;gap:10px;align-items:center;justify-content:flex-end;padding:10px 12px;border-top:1px solid var(--line)}#foot span{flex:1}

@@ -1,0 +1,6 @@
+__pycache__/
+dist/
+.venv/
+*.gcode
+.ruff_cache/
+/result.json

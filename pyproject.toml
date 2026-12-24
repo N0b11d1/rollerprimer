@@ -1,0 +1,20 @@
+[project]
+name = "rollerprimer"
+dynamic = ["version"]
+description = "Primes each tool of a Snapmaker U1 on the printer's own roller instead of a prime tower."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+dependencies = []
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/rollerprimer/version.py"
+pattern = 'VERSION = "(?P<version>[^"]+)"'
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rollerprimer"]

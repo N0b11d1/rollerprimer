@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>RollerPrimer</title><style>
+/*STYLE*/
+</style></head><body class="cfg"><div id="form"></div><footer id="foot"></footer>
+<script>
+/*COMMON*/
+/* The process settings. OrcaSlicer stores them: in the process preset, or as the plugin's own values when opened from the Plugins window. */
+const K=/*SCHEMA*/, UNDO='Back to the default', cx=()=>orca.getContext?.()||{};
+let edit,saved;
+const values=()=>Object.fromEntries(K.spec.filter(s=>usable(s,edit)&&!same(edit[s.key],s.default)).map(s=>[s.key,edit[s.key]]));   // only what differs, and only what has an effect
+function errors(){const e={};
+  for(const s of K.spec){const v=edit[s.key];if(s.kind!=='number'||!usable(s,edit))continue;
+    if(v===null||!(v>=s.lo&&v<=s.hi))e[s.key]=`must be from ${s.lo} to ${s.hi} ${s.unit}`.trim();else if(!s.unit&&s.step===1&&v%1)e[s.key]='must be a whole number'}
+  return e}
+function draw(){$('#form').innerHTML=K.groups.map(([g,n])=>`<div class="grp">${IC[g]}${esc(n)}</div>${K.spec.filter(s=>s.group===g).map(s=>field(s,edit[s.key])).join('')}`).join('');marks()}
+function marks(){const e=errors(),ref=Object.fromEntries(K.spec.map(s=>[s.key,s.default])),bad=Object.keys(e).length>0,d=!same(values(),saved),c=cx();
+  const warn={wipes_after_push:edit.wipes_after_push===0?'pushed filament can end up on the part':''};
+  K.spec.forEach(s=>mark(s,edit,ref,e[s.key],warn[s.key]));
+  $('#foot').innerHTML=`<span class="muted">${bad?'See the red lines':d?'Not saved':''}</span><button class="b" data-a="def" ${c.readOnly?'disabled':''}>Defaults</button><button class="b go" data-a="save" ${bad||!d||c.readOnly?'disabled':''}>Save</button>`}
+orca.onConfig(c=>{edit=Object.fromEntries(K.spec.map(s=>[s.key,c?.[s.key]??s.default]));saved=values();draw()});
+document.addEventListener('input',e=>{const k=e.target.dataset.k;if(!k)return;edit[k]=typed(K.spec.find(s=>s.key===k),e.target);marks()});
+document.addEventListener('click',e=>{const u=e.target.closest('[data-un]'),b=e.target.closest('[data-a]');
+  if(u){edit[u.dataset.un]=K.spec.find(s=>s.key===u.dataset.un).default;draw()}
+  if(b?.dataset.a==='save'){const v=values();orca.saveConfig(v);saved=v;marks()}
+  if(b?.dataset.a==='def')orca.restoreDefaults()});
+</script></body></html>
