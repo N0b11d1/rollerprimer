@@ -52,7 +52,7 @@ Needed for the calibration window.
 
 ## Install
 
-1. Get `rollerprimer.whl`: run `./build.sh`, or take it from a release. Keep that file name: OrcaSlicer names the plugin after its file, so a version number in it would install a second plugin, and saved process settings would still point to the old one.
+1. Download [rollerprimer.whl](https://github.com/N0b11d1/rollerprimer/raw/main/rollerprimer.whl) (version 0.3.9). Keep that file name: OrcaSlicer names the plugin after its file, so a version number in it would install a second plugin, and saved process settings would still point to the old one.
 2. Install and activate it: [OrcaSlicer's guide to local plugins](https://www.orcaslicer.com/wiki/plugins/plugins_local). In OrcaSlicer 2.5.4 two names differ from that guide: Plugins is in the menu next to File, and the button is called Install plugin. After choosing Install local plugin, press the button.
 
    ![Plugins in the menu next to File](docs/images/2-plugins-menu.png)
@@ -82,6 +82,8 @@ Needed for the calibration window.
 If the printer's address changes: enter the new one, then switch RollerPrimer off and on in the Plugins window, so that OrcaSlicer can ask about it.
 
 Update: install the new `rollerprimer.whl` the same way, choose Overwrite, then activate it and answer Yes again. Roller positions and push lengths are kept.
+
+To build the file yourself instead: `SOURCE_DATE_EPOCH=$(date +%s) uv build --wheel`, then rename the result in `dist/` to `rollerprimer.whl`.
 
 Plugin status and errors: [OrcaSlicer's guide to managing plugins](https://www.orcaslicer.com/wiki/plugins/plugins_management).
 
